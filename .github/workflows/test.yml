@@ -1,0 +1,17 @@
+name: GTK smoke test
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  gtk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-venv python3-pyatspi gir1.2-gtk-3.0 at-spi2-core dbus-daemon xvfb xauth
+          /usr/bin/python3 -m venv --system-site-packages .venv
+          .venv/bin/python -m pip install -r requirements.txt
+          .venv/bin/python test_mcp.py
+          sh test-linux.sh
