@@ -2,23 +2,9 @@
 
 Control Linux desktop applications through their accessibility trees. This Python MCP server uses pyatspi and communicates over stdio. It exposes read-only tools by default.
 
-## Try the demo
-
-Use Python 3.10 or later. The demo runs on Linux and Windows without a desktop session. It uses an in-memory form and has no access to real windows.
-
-```sh
-python -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python test_mcp.py
-```
-
-On Windows, use `.venv\Scripts\python.exe` in place of `.venv/bin/python`. Configure your MCP client as shown below with both `--demo` and `--allow-write`. Then ask your model to complete this task.
-
-> Find the AT-SPI Lab window. Enter "Hello, world!" in Message, activate Apply, and verify that the Waiting label now reads "Hello, world!".
-
 ## Use a Linux desktop
 
-On Ubuntu 24.04 or Debian 12, create a fresh virtual environment with access to the system Python bindings.
+Use Python 3.10 or later. On Ubuntu 24.04 or Debian 12, create a fresh virtual environment with access to the system Python bindings.
 
 ```sh
 sudo apt-get update
@@ -38,13 +24,13 @@ Replace both paths with absolute paths on your machine.
   "mcpServers": {
     "atspi": {
       "command": "/home/user/atspi-mcp/.venv/bin/python",
-      "args": ["/home/user/atspi-mcp/server.py", "--demo", "--allow-write"]
+      "args": ["/home/user/atspi-mcp/server.py", "--allow-write"]
     }
   }
 }
 ```
 
-Remove `--demo` to connect to the real desktop. Remove `--allow-write` to restrict the server to inspection. The server opens no network port.
+This configuration enables control of your Linux desktop. Remove `--allow-write` to restrict the server to inspection. The server opens no network port.
 
 ## Tools
 
@@ -74,4 +60,6 @@ sudo apt-get install -y gir1.2-gtk-3.0 dbus-daemon xvfb xauth
 sh test-linux.sh
 ```
 
-The test launches a GTK 3 form on Xvfb with a private D-Bus session. The official MCP client starts the server as a subprocess and exercises the tools over stdio. To check a specific Wayland desktop, run `.venv/bin/python form.py` in that session and repeat the demo task with a client configured without `--demo`.
+The test launches a GTK 3 form on Xvfb with a private D-Bus session. The official MCP client starts the server as a subprocess and exercises the tools over stdio. To check a specific Wayland desktop, run `.venv/bin/python form.py` in that session and ask your MCP client to perform the following task.
+
+> Find the AT-SPI Lab window. Enter "Hello, world!" in Message, activate Apply, and verify that the Waiting label now reads "Hello, world!".
