@@ -1,4 +1,4 @@
-name: GTK smoke test
+name: Desktop MCP tests
 on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
@@ -15,3 +15,25 @@ jobs:
           .venv/bin/python -m pip install -r requirements.txt
           .venv/bin/python test_mcp.py
           sh test-linux.sh
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r requirements.txt
+      - run: python test_mcp.py
+      - name: Windows UI Automation with a Win32 form
+        if: runner.os == 'Windows'
+        env:
+          TEST_NATIVE: "1"
+        run: python test_mcp.py
+      - name: macOS bindings and permission check, AppKit if trusted
+        if: runner.os == 'macOS'
+        run: python check_macos.py

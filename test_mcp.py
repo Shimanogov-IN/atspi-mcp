@@ -3,6 +3,7 @@ import asyncio
 import json
 import os
 from pathlib import Path
+import secrets
 import subprocess
 import sys
 import unittest
@@ -11,7 +12,9 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 ROOT = Path(__file__).resolve().parent
-live = os.environ.get("TEST_GTK") == "1"
+native = os.environ.get("TEST_NATIVE") == "1" and sys.platform in ("win32", "darwin")
+live = native or os.environ.get("TEST_GTK") == "1"
+title = "AT-SPI Lab" + (" " + secrets.token_hex(6) if native else "")
 
 
 async def exercise(write):
@@ -35,11 +38,11 @@ async def exercise(write):
 
         for _ in range(40):
             result = await call("list_windows")
-            windows = [w for w in result["windows"] if w["name"] == "AT-SPI Lab"]
+            windows = [w for w in result["windows"] if w["name"] == title]
             if windows:
                 break
             await asyncio.sleep(.15)
-        assert len(windows) == 1, result
+        assert len(windows) == 1, f"Test window unavailable, skipped {result['skipped']} windows"
         root = windows[0]["id"]
         await call("inspect_tree", id="bad", error=True)
         await call("inspect_tree", id=root, limit=9999, error=True)
@@ -51,19 +54,24 @@ async def exercise(write):
             return next(n for n in nodes if n["name"] == name)
         password = next(n for n in nodes if n["role"] == "password text")
         await call("read_text", id=password["id"], error=True)
-        entry = find("Message")["id"]
+        if write:
+            await call("set_text", id=password["id"], text="blocked", error=True)
+        entry = next(n["id"] for n in nodes
+                     if n["name"] == "Message" and "editable" in n["states"])
         assert (await call("read_text", id=entry))["text"] == ""
         if not write:
             return
         button = find("Apply")
         old = find("Waiting")["id"]
         await call("perform_action", id=button["id"], action="bogus", error=True)
-        if not live:
+        if native or not live:
             await call("focus", id=entry)
         msg = "Hello, world! \U0001f30d"
         await call("set_text", id=entry, text=msg)
         assert (await call("read_text", id=entry, start=1, length=3))["text"] == "ell"
-        await call("perform_action", id=button["id"], action=button["actions"][0])
+        action = {"win32": "invoke", "darwin": "AXPress"}[sys.platform] if native else button["actions"][0]
+        assert action in button["actions"]
+        await call("perform_action", id=button["id"], action=action)
         for _ in range(30):
             nodes = (await call("inspect_tree", id=root))["nodes"]
             if any(n["name"] == msg and n["role"] == "label" for n in nodes):
@@ -76,7 +84,12 @@ async def exercise(write):
 class TestMCP(unittest.TestCase):
     def run_case(self, write):
         if live:
-            app = subprocess.Popen([sys.executable, str(ROOT / "form.py")])
+            cmd = [sys.executable, str(ROOT / "form.py")]
+            if native and sys.platform == "win32":
+                cmd = [sys.executable, str(ROOT / "form_windows.py")]
+            elif native:
+                cmd = [sys.executable, str(ROOT / "form_macos.py")]
+            app = subprocess.Popen(cmd, env=dict(os.environ, LAB_TITLE=title))
             self.addCleanup(app.wait, timeout=5)
             self.addCleanup(app.terminate)
         asyncio.run(asyncio.wait_for(exercise(write), timeout=40))

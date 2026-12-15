@@ -1,5 +1,6 @@
-"""Local AT-SPI desktop tools over MCP stdio."""
+"""Native accessibility desktop tools over MCP stdio."""
 import argparse
+import sys
 import secrets
 from collections import OrderedDict
 
@@ -12,31 +13,15 @@ mcp = FastMCP("atspi", instructions=(
 handles = OrderedDict()
 
 
-def refresh():
-    if not options.demo:
-        from gi.repository import GLib
-        ctx = GLib.MainContext.default()
-        for _ in range(128):
-            if not ctx.iteration(False):
-                break
-
-
-def states(obj):
-    s = obj.getState()
-    return [k for k in ("defunct", "enabled", "sensitive", "showing", "focused",
-                        "editable", "checked", "selected", "expanded", "active")
-            if s.contains(getattr(api, "STATE_" + k.upper()))]
-
-
 def signature(obj):
-    role = obj.getRoleName()
-    if not role or "defunct" in states(obj):
+    role, name = obj.identity()
+    if not role:
         raise ValueError("Element disappeared. Inspect again.")
-    return role, "" if role == "password text" else (obj.name or "")
+    return role, name
 
 
 def resolve(id):
-    refresh()
+    backend.refresh()
     if id not in handles:
         raise ValueError("Unknown or expired ID. Inspect again.")
     obj, saved = handles[id]
@@ -45,47 +30,36 @@ def resolve(id):
     return obj
 
 
-def actions(obj):
-    try:
-        a = obj.queryAction()
-    except NotImplementedError:
-        return []
-    return [a.getName(i) for i in range(min(a.nActions, 32))]
-
-
 def describe(obj):
     role, name = signature(obj)
     key = secrets.token_hex(6)
     handles[key] = (obj, (role, name))
     if len(handles) > 4096:
         handles.popitem(last=False)
-    item = dict(id=key, role=role, name=name[:200], children=max(0, obj.childCount),
-                states=states(obj))
+    item = dict(id=key, role=role, name=name[:200], children=0,
+                states=obj.states())
+    child_at = None
     if role != "password text":
-        item["actions"] = actions(obj)
-        item["interfaces"] = sorted(set(obj.get_interfaces()) &
-                                    {"Text", "EditableText", "Component", "Selection", "Value"})
-    else:
-        item["children"] = 0
-    return item
+        item["children"], child_at = obj.children()
+        item["actions"] = obj.actions()
+        item["interfaces"] = obj.interfaces()
+    return item, child_at
 
 
 @mcp.tool()
 def list_windows() -> dict:
-    """List top-level objects exported by applications in this Linux session."""
-    refresh()
-    desktop = api.Registry.getDesktop(0)
+    """List top-level objects exported by applications in this desktop session."""
+    backend.refresh()
     result = []
     skipped = 0
-    for app in desktop:
+    for app, window in backend.windows():
         try:
-            for window in app:
-                try:
-                    result.append(dict(app=(app.name or "")[:120], **describe(window)))
-                    if len(result) >= 128:
-                        return dict(windows=result, truncated=True, skipped=skipped)
-                except Exception:
-                    skipped += 1
+            if window is None:
+                skipped += 1
+                continue
+            result.append(dict(app=(app or "")[:120], **describe(window)[0]))
+            if len(result) >= 128:
+                return dict(windows=result, truncated=True, skipped=skipped)
         except Exception:
             skipped += 1
     return dict(windows=result, skipped=skipped, truncated=False)
@@ -104,7 +78,7 @@ def inspect_tree(id: str, depth: int = 5, limit: int = 80, offset: int = 0) -> d
     def visit(obj, level, parent, index):
         nonlocal remaining, skipped
         remaining -= 1
-        item = describe(obj)
+        item, child_at = describe(obj)
         item.update(parent=parent, index=index)
         nodes.append(item)
         start = offset if level == 0 else 0
@@ -113,7 +87,7 @@ def inspect_tree(id: str, depth: int = 5, limit: int = 80, offset: int = 0) -> d
                 item["next_offset"] = i
                 break
             try:
-                child = obj[i]
+                child = child_at(i)
             except Exception:
                 remaining -= 1
                 skipped += 1
@@ -129,7 +103,7 @@ def inspect_tree(id: str, depth: int = 5, limit: int = 80, offset: int = 0) -> d
 
 def ordinary(id):
     obj = resolve(id)
-    if obj.getRoleName() == "password text":
+    if handles[id][1][0] == "password text":
         raise ValueError("Password fields are excluded.")
     return obj
 
@@ -139,10 +113,8 @@ def read_text(id: str, start: int = 0, length: int = 2000) -> dict:
     """Read a range in character offsets from an element supporting Text."""
     if start < 0 or not 1 <= length <= 8000:
         raise ValueError("Use start >= 0 and length 1..8000.")
-    t = ordinary(id).queryText()
-    total = t.characterCount
-    end = min(start + length, total)
-    return dict(text=t.getText(start, end) if start < end else "", end=end, total=total)
+    text, total = ordinary(id).read(start, length)
+    return dict(text=text, end=min(start + length, total), total=total)
 
 
 def accepted(ok):
@@ -154,10 +126,10 @@ def accepted(ok):
 def perform_action(id: str, action: str) -> dict:
     """Invoke an exact action name advertised by the element, e.g. click."""
     obj = ordinary(id)
-    names = actions(obj)
+    names = obj.actions()
     if names.count(action) != 1:
         raise ValueError("Choose one unique advertised action.")
-    return accepted(obj.queryAction().doAction(names.index(action)))
+    return accepted(obj.perform(action))
 
 
 def set_text(id: str, text: str) -> dict:
@@ -165,14 +137,14 @@ def set_text(id: str, text: str) -> dict:
     if len(text) > 32000:
         raise ValueError("Maximum length is 32000 characters.")
     obj = ordinary(id)
-    if "editable" not in states(obj):
+    if "editable" not in obj.states():
         raise ValueError("Field is not editable.")
-    return accepted(obj.queryEditableText().setTextContents(text))
+    return accepted(obj.set_text(text))
 
 
 def focus(id: str) -> dict:
     """Ask the application to focus a component."""
-    return accepted(ordinary(id).queryComponent().grabFocus())
+    return accepted(ordinary(id).focus())
 
 
 if __name__ == "__main__":
@@ -180,13 +152,17 @@ if __name__ == "__main__":
     parser.add_argument("--demo", action="store_true", help="Use an in-memory form")
     parser.add_argument("--allow-write", action="store_true", help="Expose control tools")
     options = parser.parse_args()
-    if options.demo:
-        import demo as api
+    if options.demo or sys.platform.startswith("linux"):
+        from linux_backend import Backend
+        backend = Backend(options.demo)
+    elif sys.platform == "win32":
+        from windows_backend import Backend
+        backend = Backend()
+    elif sys.platform == "darwin":
+        from macos_backend import Backend
+        backend = Backend()
     else:
-        try:
-            import pyatspi as api
-        except ImportError:
-            parser.error("Linux requires python3-pyatspi and system site packages. Try --demo.")
+        parser.error("Supported desktops: Linux, Windows and macOS.")
     if options.allow_write:
         for tool in (perform_action, set_text, focus):
             mcp.tool()(tool)

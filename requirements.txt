@@ -1,1 +1,5 @@
 mcp>=1.12,<2
+uiautomation>=2.0.29,<3; sys_platform == "win32"
+pyobjc-framework-ApplicationServices>=10; sys_platform == "darwin"
+pyobjc-framework-Cocoa>=10; sys_platform == "darwin"
+pywin32>=306; sys_platform == "win32"
